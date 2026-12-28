@@ -44,8 +44,10 @@ def get(e,t,condition):
     with e.connect() as c:
         r=c.execute(select(t).where(condition)).mappings().first()
         return dict(r) if r else None
-def all_assignments(e):
-    with e.connect() as c: return [dict(x) for x in c.execute(select(assignments).order_by(assignments.c.created.desc())).mappings()]
+def all_assignments(e,course=None):
+    q=select(assignments)
+    if course is not None:q=q.where(assignments.c.course==course)
+    with e.connect() as c:return [dict(x) for x in c.execute(q.order_by(assignments.c.created.desc())).mappings()]
 def assignment(e,code): return get(e,assignments,assignments.c.code==code.strip().upper())
 def create_assignment(e,title,course,instructions,sections):
     code=secrets.token_hex(5).upper()

@@ -92,7 +92,7 @@ def main():
     st.write("Write structured reports, save your progress, and submit a verifiable PDF.")
     if not teacher:
         st.caption(course_label()+" · "+student["name"])
-        assignments=[a for a in db.all_assignments(e) if a["course"]==course_id()]
+        assignments=db.all_assignments(e,course_id())
         if not assignments:st.info("Your instructor has not created a report assignment yet.")
         for a in assignments:
             old=db.owned_report(e,sid,a["code"])
@@ -129,7 +129,7 @@ def main():
                     code=db.create_assignment(e,title.strip(),course.strip(),instructions,sections);st.session_state.new_code=code;st.rerun()
     with tabs[0]:
         if st.session_state.get("new_code"):st.success("Assignment created. Students can open it from their course workspace.")
-        assignments=[a for a in db.all_assignments(e) if a["course"]==course_id()]
+        assignments=db.all_assignments(e,course_id())
         if not assignments:st.info("Create an assignment first.")
         else:
             chosen=st.selectbox("Select assignment",assignments,format_func=lambda x:x["title"])

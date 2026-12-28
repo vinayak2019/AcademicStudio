@@ -9,8 +9,8 @@ def field(label):return next(w for w in at.text_input if w.label==label)
 def status(label):
     print(label,'ERROR', [e.message for e in at.exception], 'BUTTONS',[b.label for b in at.button], 'MESSAGES',[e.value for e in at.error],flush=True)
     assert not at.exception
-field('Instructor password').set_value('demo-instructor-only')
-button('Sign in').click().run();status('Login');at.run()
+field('Administrator password').set_value('demo-admin-only')
+button('Administrator sign in').click().run();status('Login');at.run()
 field('Course / section').set_value('CHEM 121 Test')
 button('Create course').click().run();status('Course')
 if not at.checkbox:at.run();status('Course rerun')

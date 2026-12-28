@@ -204,10 +204,13 @@ class Store:
             self.sql(c,"INSERT INTO ps_project_assignments VALUES (?,?)",(pid,assignment_id))
             self.event(c,pid,"created",dict(stats(doc),assignment=assignment_id))
         return pid
-    def projects(self,sid=None):
+    def projects(self,sid=None,course=None):
         q="SELECT p.id,p.student_id,p.title,p.version,p.status,p.created,p.updated,s.name,s.course,a.title AS assignment_title,a.id AS assignment_id FROM ps_projects p JOIN ps_students s ON p.student_id=s.id JOIN ps_enrollments e ON e.student_id=s.id LEFT JOIN ps_project_assignments pa ON pa.project_id=p.id JOIN ps_assignments a ON a.id=COALESCE(pa.assignment_id,'default')"
+        clauses=[];args=[]
+        if sid:clauses.append("p.student_id=?");args.append(sid)
+        if course:clauses.append("s.course=?");args.append(course)
         with self.conn() as c:
-            return [dict(r) for r in self.sql(c,q+(" WHERE p.student_id=?" if sid else "")+" ORDER BY p.updated DESC",(sid,) if sid else ()).fetchall()]
+            return [dict(r) for r in self.sql(c,q+(" WHERE "+" AND ".join(clauses) if clauses else "")+" ORDER BY p.updated DESC",tuple(args)).fetchall()]
     def project(self,pid,sid=None):
         with self.conn() as c:
             q="SELECT p.*,s.name,s.course FROM ps_projects p JOIN ps_students s ON p.student_id=s.id WHERE p.id=?"+(" AND p.student_id=?" if sid else "")
@@ -253,9 +256,10 @@ class Store:
             if not row or row["status"]!="draft" or row["version"]!=version or digest(row["doc"].encode())!=report["doc_sha"] or policy_sha(a["rules"])!=report["policy_sha"]:raise ValueError("Project or integrity settings changed. Run the checks again.")
             self.sql(c,"INSERT INTO ps_integrity_reviews (id,project_id,doc_sha,policy_sha,status,requested,note) VALUES (?,?,?,?,?,?,?) ON CONFLICT(project_id,doc_sha,policy_sha) DO NOTHING",(uid(),pid,report["doc_sha"],report["policy_sha"],"pending",now(),""))
             self.event(c,pid,"integrity_review_requested",{"doc_sha":report["doc_sha"],"policy_sha":report["policy_sha"]})
-    def review_queue(self):
+    def review_queue(self,course=None):
+        q="SELECT r.*,p.title,p.status AS project_status,s.name,s.course FROM ps_integrity_reviews r JOIN ps_projects p ON r.project_id=p.id JOIN ps_students s ON p.student_id=s.id JOIN ps_enrollments e ON e.student_id=s.id"
         with self.conn() as c:
-            return [dict(r) for r in self.sql(c,"SELECT r.*,p.title,p.status AS project_status,s.name,s.course FROM ps_integrity_reviews r JOIN ps_projects p ON r.project_id=p.id JOIN ps_students s ON p.student_id=s.id JOIN ps_enrollments e ON e.student_id=s.id ORDER BY r.requested DESC").fetchall()]
+            return [dict(r) for r in self.sql(c,q+(" WHERE s.course=?" if course else "")+" ORDER BY r.requested DESC",(course,) if course else ()).fetchall()]
     def decide_review(self,rid,decision,note):
         if decision not in ("approved","rejected"):raise ValueError("Invalid review decision.")
         if not note.strip():raise ValueError("Enter a review note.")

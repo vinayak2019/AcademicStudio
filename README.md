@@ -1,76 +1,130 @@
-# Academic Studio
-A single Streamlit workspace for Report Studio, Presentation Studio and BubbleSheet Studio. All three use the **same Neon PostgreSQL database** (one DATABASE_URL). No MongoDB service is needed.
+# Academic Studio — multi-instructor edition
 
-## Deploy on Streamlit Community Cloud
-1. Create a new Neon PostgreSQL database or development branch for this testing build. In Neon, open Connect, choose the database and copy its PostgreSQL connection string. Use a database role with permission to create tables.
-2. Extract this ZIP and upload the contents of the Academic_Studio folder to a GitHub repository. Use Python 3.12 and main file `app.py`. The root requirements.txt and packages.txt describe dependencies; do not deploy the individual module apps.
-3. In the Streamlit app's Settings > Secrets, set the values below. Do not put a real password or database URL into your GitHub repository.
+One Streamlit app and one Neon PostgreSQL database for **Report Studio**, **Presentation Studio**, and **BubbleSheet Studio**. This edition adds independently authenticated faculty, course ownership and sharing, a shared assignment-template library, course archiving, and a unique Canvas installation per course.
+
+## 1. Deploy the application
+
+1. Create a Neon PostgreSQL database or a development branch in your existing Neon project. In Neon, open **Connect**, select the database, and copy its PostgreSQL connection string. Use a database role permitted to create tables.
+2. Extract the ZIP. Upload the contents of the `Academic_Studio` directory (including hidden configuration files) to a private GitHub repository. Deploy the root `app.py` on Streamlit Community Cloud using Python 3.12.
+3. In **Streamlit Settings → Secrets**, set the values below. Generate your own strong secrets. Do not commit actual credentials to GitHub.
 
 ```toml
 DATABASE_URL = "postgresql://USER:PASSWORD@YOUR_NEON_HOST/academic_studio?sslmode=require"
-INSTRUCTOR_PASSWORD = "REPLACE_WITH_A_LONG_RANDOM_SECRET"
+ADMIN_PASSWORD = "REPLACE_WITH_A_LONG_RANDOM_ADMIN_SECRET"
+FACULTY_ACCESS_CODE = "REPLACE_WITH_A_RANDOM_FACULTY_REGISTRATION_CODE"
 PUBLIC_BASE_URL = "https://YOUR-APP.streamlit.app"
 LOCAL_DEMO = false
+# Optional; configure these when the Canvas gateway is deployed:
+# LTI_LAUNCH_URL = "https://YOUR-GATEWAY.example.edu/lti/launch"
+# LTI_CREDENTIAL_KEY = "YOUR_FERNET_KEY"
 ```
 
-4. Deploy and open the app. It creates tables automatically. Sign in using the instructor password. Create a course with its section/term, select the tools you want, and save. The course's shared class code is shown once; copy it before hiding it. Share only with your class. If necessary rotate the code or close registrations. Existing students keep their own passwords.
-5. Create Report assignments or Presentation assignment policies through the respective studio. Students self-register with the class code, choose the course, and see only its enabled authoring studios. They can join another course from their existing account.
-6. BubbleSheet is an instructor-only tool: import the exam roster CSV/Excel with institution student IDs, create an assessment and answer keys, then review and save scan grades. It includes the printable 100-question form, question-level CSV exports and assessment analytics. Exam roster records are course-scoped, stored in the same Neon database; they are not automatically matched to registered authoring accounts.
+`ADMIN_PASSWORD` is new. It is **not** the previous shared instructor password; choose a fresh value known only to the platform administrator. `FACULTY_ACCESS_CODE` is a separate shared faculty registration code (at least 12 characters), not a login password. Do not share the administrator password with instructors. You can rotate either secret in Streamlit Secrets. Faculty credentials are personal passwords and require approval. All three studios use the same DATABASE_URL; no MongoDB.
 
-The existing standalone instructor login is a shared administrative password for the deployment, not a multi-instructor identity system. Use the Canvas pilot for separate course-scoped instructor identities; plan a proper identity provider before institution-wide use.
+4. Open Academic Studio. Database tables are created automatically. Use the **Administrator** tab to sign in.
+5. Give approved faculty the faculty registration code privately. Instructors use **Register faculty** to request individual accounts. In the administrator's **Platform administration** panel, confirm their identities and approve their accounts.
+6. Faculty sign in with their own email and password; they create their courses and select the available studios. Different instructors may use the same course name. Ownership and co-instructor assignments determine access.
+7. Register students using each course's shared class code, or through the course's Canvas installation. A standalone student can use the same Academic Studio login to join several courses. Canvas learners sign in via signed Canvas launches (see below).
 
-## Local testing
-Use a virtual environment and run:
+### Roles
+
+| Role | Scope |
+|---|---|
+| Platform administrator | Approve/disable faculty, assign or transfer course ownership, manage archived courses, recover accounts, review all courses |
+| Course owner | Manage their own courses, enable tools, manage enrollments/assignments, share course access with approved co-instructors, archive/restore courses, generate/rotate/disable Canvas credentials |
+| Co-instructor | Work with shared courses, manage studio assignments, rosters and submissions; cannot transfer ownership, share further, archive, or manage Canvas credentials |
+| Canvas instructor | A verified Canvas instructor launch authorizes the corresponding installed course only; configure tools, review work, and set link preferences in that course |
+| Student | Only active enrolled courses and enabled authoring tools |
+
+The administrator handles account recovery because an account may belong to several instructors' courses. A course owner can disable a student's enrollment without disabling that student's whole account. Faculty approval is not email verification: the administrator must confirm identity and affiliation before approval. Course co-instructor sharing is by exact email of an approved faculty account.
+
+**Archiving** hides a course from active workspaces, prevents new enrollment and blocks Canvas launches; its records remain stored. Owners and administrators can restore the course. **Faculty assignment templates:** approved faculty may explicitly publish report instructions/section prompts or presentation rules to the shared library, then copy a template into another authorized course. Students' work and grades are not included. Share only nonconfidential material. Faculty can remove their own templates; administrators can remove any.
+
+### Studio workflow
+
+- **Report Studio:** structured assignments with text, figures, tables, captions, browser activity indicators, and QR-certified PDFs.
+- **Presentation Studio:** inline editable slide/poster text and shapes, fullscreen editor, built-in data/chemistry figures, integrity checks, QR-certified PDF.
+- **BubbleSheet Studio:** instructor-only. Import exam rosters from CSV/Excel, create answer keys, use the printable 100-question form, review scan grades, export question-level results and view assessment statistics. Exam rosters remain separate course-level records; there is no automatic match to authoring accounts or Canvas roster synchronization.
+
+## 2. Canvas integration — unique credentials for every course
+
+The app includes a signed **LTI 1.1** pilot for institutions that allow legacy course-level external app installations. Instructure's configuration documentation: https://developerdocs.instructure.com/services/canvas/external-tools/lti/file.tools_intro
+
+**An administrator of Academic Studio must deploy the gateway once**, then individual course owners can configure their own course installations without needing to create gateway instances, database connections, or app-wide Canvas credentials. Each course gets a unique consumer key and random shared secret. The gateway refuses to use a credential in any other Canvas course after the first signed instructor launch binds it.
+
+The Canvas permissions and legacy LTI setting at your institution determine whether a teacher can install this at course level. A Canvas administrator may still be required if external tool installation or legacy LTI is restricted. This is not LTI 1.3, and no live institutional Canvas connection has been tested. Seek institutional approval for student data, privacy, and LMS integration before production use.
+
+### Administrator: deploy the LTI launch gateway once
+
+Streamlit Community Cloud hosts the authoring application, not the independent HTTP POST launch endpoint. Deploy the included `lti_gateway.py` as an ASGI service on an HTTPS host (for example an EC2 VM with Nginx). Use the same root repository and requirements.txt and **same Neon DATABASE_URL**.
+
+Generate an encryption key:
 
 ```bash
-python -m venv .venv
-# macOS/Linux
-source .venv/bin/activate
-# Windows PowerShell: .venv\\Scripts\\Activate.ps1
-pip install -r requirements.txt
-LOCAL_DEMO=true streamlit run app.py
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-On Windows PowerShell, use `$env:LOCAL_DEMO = "true"` before `streamlit run app.py`.
-The demo instructor password is `demo-instructor-only`. Local demo uses one SQLite file (`local_data/academic.sqlite3`) for all three studios. It is for synthetic data only. Production uses Neon and never silently falls back to SQLite. For optional OCR on local machines, install Tesseract separately. The Community Cloud system dependency list includes Tesseract; the project bundles fonts used by its document renderers.
-
-## Canvas LMS pilot (optional)
-This release includes an **LTI 1.1 launch gateway** with signed course-scoped login. The Canvas Add App dialog shown during planning has legacy installation choices such as Manual Entry and Paste XML. A course owner may be able to use these without an account-level developer key **if the institution permits course-level legacy LTI installs and the required instructor permissions**. Confirm this with the institution before using real records. This is not LTI 1.3 and has not been tested against your live Canvas tenant.
-
-Streamlit Community Cloud does not host the gateway's independent POST endpoint. Deploy `lti_gateway.py` on a separate ASGI-compatible server (such as your HTTPS reverse-proxied EC2 host), with the same Python dependencies and **same Neon DATABASE_URL**. The gateway and Streamlit must share the database. Configure these environment variables on the gateway server (not in public XML):
+Set these values as environment variables on the gateway, via your host's secure configuration. Also set **the exact same LTI_CREDENTIAL_KEY and LTI_LAUNCH_URL in Streamlit Secrets**; set LTI_CREDENTIAL_KEY only in deployment secrets, not in source code or Canvas.
 
 ```text
 DATABASE_URL=postgresql://...same Neon database...
 PUBLIC_BASE_URL=https://YOUR-APP.streamlit.app
 LOCAL_DEMO=false
-LTI_CONSUMER_KEY=academic-studio-your-course-installation
-LTI_SHARED_SECRET=<random secret of at least 32 characters>
 LTI_LAUNCH_URL=https://YOUR-GATEWAY.example.edu/lti/launch
-# optional restriction to a known Canvas tool_consumer_instance_guid:
-# LTI_CANVAS_GUID=...
+LTI_CREDENTIAL_KEY=<same generated Fernet key on both services>
+# Optional: restrict all course installs to a trusted Canvas tool_consumer_instance_guid:
+# LTI_CANVAS_GUID=<known signed Canvas instance GUID>
 ```
 
-Start the service with `uvicorn lti_gateway:app --host 127.0.0.1 --port 8010` behind an HTTPS proxy. Configure request-body limits and avoid logging sensitive form data or launch tickets. The exact registered launch URL must match the signed URL, with no query string. Use a distinct secret for each trusted deployment; this pilot uses one configured consumer key for a gateway. Generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
-
-Canvas instructor:
-1. Course Settings > Apps > View App Configurations > + App (if permitted).
-2. Choose By URL and enter `https://YOUR-GATEWAY.example.edu/lti/config.xml`, or copy the XML and use Paste XML. Enter the same consumer key and shared secret privately. Name: Academic Studio. The configuration asks for name-only data (the launch still carries a signed user identifier, roles, course and resource context). Do not use anonymous launch if the required identity fields are unavailable.
-3. Open Academic Studio through course navigation; use new-tab launch where available. Launch first as instructor to create the Canvas-scoped course, and enable its tools. Optionally bind the specific Canvas launch link to a default studio.
-4. Students launch via the course. They do not need a separate password or class code. A verified Canvas learner identity creates a course-scoped account. Teachers can review certified work in Academic Studio from Canvas.
-
-**Limits:** The gateway provides signed login and course context, one-use launch tickets, role checks and nonce replay checks. It does not yet provide LTI 1.3, Canvas roster synchronization, assignment-deep-link creation, automatic native Canvas submission/file transfer, SpeedGrader integration or grades passback. Students can download certified PDFs and submit them to Canvas manually. Test with a sandbox course before any class use. Course tools and link preferences are configured in Academic Studio.
-
-## Integrity and verification
-- Report Studio: structured text, figures, tables, captions; clipboard restrictions and activity summaries; certified PDF with verification QR.
-- Presentation Studio: direct canvas editing, slide/poster sizes, fullscreen editing, vector shapes, data charts/tables and molecular figures; image integrity policies and QR-certified PDFs.
-- The public verification pages show certificate metadata including name, title and submission time, and allow checking exact PDF bytes. Do not distribute verification links beyond intended recipients. Report/PDF data stays in the database; no public draft access.
-- Blocking browser clipboard operations and screening images cannot prove that students did not use AI, another device or manual transcription. The checks and revision records support instructor review, not automated misconduct determinations. Inform students about activity logging and obtain appropriate institutional/privacy approval before production use.
-- Use regular Neon backups, HTTPS, least-privilege deployment access, and a retention policy. This development build does not migrate existing standalone studios' records. The previous repositories/archives remain unchanged. Start with an empty test database to avoid conflicts with old schemas.
-
-## Developer tests
+Start the service on its private interface behind an HTTPS reverse proxy:
 ```bash
-pip install pytest
-PYTHONPATH=. python -m pytest --import-mode=importlib modules tests/test_academic.py -q
-PYTHONPATH=. python tests/smoke_ui.py
+uvicorn lti_gateway:app --host 127.0.0.1 --port 8010
 ```
-The automated suite uses local SQLite and synthetic scans; it cannot validate a real Neon connection or Canvas institution configuration without credentials.
+
+Configure your proxy to route `/lti/launch` (POST), `/lti/config.xml` (GET), and optionally `/health` to the gateway. Preserve the public HTTPS launch URL exactly, with no query string. Implement request limits, log redaction and HTTPS; do not record launch form bodies or one-time tickets. Both processes must have the same encryption key; losing that key requires reissuing credentials. The previous single global LTI_CONSUMER_KEY and LTI_SHARED_SECRET configuration is no longer used.
+
+### Each instructor: install Academic Studio into a Canvas course
+
+1. Sign in with your approved Academic Studio instructor account. Create/select the course, and enable Report, Presentation and/or BubbleSheet as appropriate.
+2. Open the course's **Canvas LMS integration** panel, then select **Generate Canvas credentials**. Copy the **Consumer key**, **Shared secret** (shown only immediately after generating), and **Configuration URL**. If needed download the configuration XML. Keep the shared secret private; it is encrypted in Neon. Do not share it with students.
+3. In the intended Canvas course, go to **Settings → Apps → View App Configurations → + App** (if permitted).
+4. Choose **By URL** and enter the configuration URL. Alternatively use **Paste XML** and the downloaded XML's contents. Set the name to Academic Studio and enter the course-specific consumer key and shared secret exactly. Do not reuse them for a different course.
+5. Add/save the external app. Open the Academic Studio course-navigation link as an instructor, using a new tab where available. The first successful signed instructor launch connects the intended Canvas course and the existing Academic Studio course; the tools/assignments created in Academic Studio are preserved. Confirm the status is **Connected to Canvas** back in the course's Academic Studio settings.
+6. Students open Academic Studio directly in Canvas. The app verifies Canvas's signed course, role and user identity, creates a learner record for that course and opens the course workspace. No standalone password or invitation code is needed for Canvas launches. If a signed student launch is attempted before the instructor's first launch, it is rejected.
+7. An instructor launching from Canvas can choose a default enabled studio for each Canvas resource link (dashboard, Report Studio, Presentation Studio; BubbleSheet remains instructor-only). Faculty can also create assignments inside Academic Studio and review them from the Canvas-launched workspace. Course navigation is the primary tested/simulated path; actual external tool assignment placement depends on Canvas configuration.
+
+**Important:** use a different Academic Studio course and credential pair for each different Canvas course, including copied courses or a new term. Rotation revokes the previous key and sessions, preserves the original Canvas binding, and requires updating the Canvas app's consumer key and secret. Disabling Canvas ends access on subsequent reruns/launches; it does not delete work. Canvas instructor roles are trusted only in the installed course. If an individual faculty account is disabled, their local login is revoked; their Canvas role is separately governed by Canvas, so disable the relevant course integration or remove their Canvas role if needed.
+
+Canvas-launched learner identities are course-specific. Standalone sign-ins are not automatically matched or merged with Canvas identities, and students should use one consistent login route for a course. Roster sync, native Canvas file submission, assignment deep linking, SpeedGrader, automatic grades passback, and LTI 1.3 are not included. Students may download the certified PDF and submit it to Canvas manually. Instructors review certified submissions in the course's Academic Studio workspace.
+
+## 3. Local development / automated tests
+
+Use Python 3.12 and a virtual environment. On macOS/Linux:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+LOCAL_DEMO=true streamlit run app.py
+```
+
+On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1` and set `$env:LOCAL_DEMO = "true"` before running Streamlit.
+
+Local demo administrator password: `demo-admin-only`. Demo faculty code: `demo-faculty-code`. These defaults never enable production access. Local testing uses **one** SQLite file in local_data/academic.sqlite3 for all tools. Use synthetic data only. Production has no implicit SQLite fallback. Install Tesseract separately where OCR is needed; the Community Cloud packages.txt includes it.
+
+Tests:
+
+```bash
+pip install pytest httpx
+PYTHONPATH=. python -m pytest --import-mode=importlib modules tests/test_academic.py tests/test_faculty_canvas.py -q
+PYTHONPATH=. python tests/smoke_ui.py
+PYTHONPATH=. python tests/smoke_faculty_ui.py
+```
+
+Automated tests exercise local SQLite, faculty approval and course permissions, signatures, replay rejection, course binding, key rotation, archived courses, synthetic scans, PDF creation, and simulated HTTP Canvas launches. They do not establish compatibility with a live Canvas tenant or a live Neon database without actual deployment credentials.
+
+## 4. Integrity, deployment and privacy
+
+Clipboard restrictions, image checks and logged activity are deterrents and review signals, not proof of AI-free work or original authorship. Inform students clearly and seek institutional approval. The public certificate verification pages show limited name/title/submission metadata and compare exact PDF fingerprints; they do not expose drafts or authenticated work. Do not distribute verification links beyond intended recipients.
+
+Use HTTPS, strong secrets, least-privilege service accounts, regular Neon backups, human review of academic integrity findings, and an institutional retention policy. This is a development build with limited security testing, not a certified enterprise LMS. Start with a fresh Neon test database or branch. Existing standalone schema tables are preserved, but older courses have no faculty owner until the administrator assigns one. Older pilot Canvas course credentials must be replaced with new per-course credentials. No automatic migration or merge of old Canvas identities and separately registered accounts is provided. The original separate studio archives are not changed.

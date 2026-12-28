@@ -1,4 +1,6 @@
-import tempfile, unittest, pathlib, time, hashlib
+import tempfile, unittest, pathlib, time, hashlib, os
+from unittest.mock import patch
+from cryptography.fernet import Fernet
 from academic_core import AcademicStore
 from modules.report import storage as report
 from modules.report.pdf_export import make_pdf
@@ -40,7 +42,9 @@ class AcademicTests(unittest.TestCase):
         with self.assertRaises(ValueError):save_grade(other,exam,b.roster()[0],'A',{'score':1},self.other)
         e.dispose()
     def test_canvas(self):
-        key='consumer';secret='secret';url='https://example.com/lti/launch'
+        with patch.dict(os.environ,{'LTI_CREDENTIAL_KEY':Fernet.generate_key().decode()}):
+            key,secret=self.db.rotate_canvas({'mode':'admin','role':'instructor'},self.c)
+        url='https://example.com/lti/launch'
         p={'oauth_consumer_key':key,'oauth_signature_method':'HMAC-SHA1','oauth_timestamp':str(int(time.time())),'oauth_nonce':'nonce','lti_message_type':'basic-lti-launch-request','lti_version':'LTI-1p0','context_id':'course','resource_link_id':'link','user_id':'teacher','roles':'urn:lti:role:ims/lis/Instructor','tool_consumer_instance_guid':'institution'}
         p['oauth_signature']=signature(p,url,secret)
         self.assertEqual(validate_launch(p,key,secret,url),'instructor')
@@ -48,7 +52,7 @@ class AcademicTests(unittest.TestCase):
         self.assertTrue(self.db.accept_nonce(key,'nonce',int(time.time())+100));self.assertFalse(self.db.accept_nonce(key,'nonce',int(time.time())+100))
         t=self.db.provision_lti(key,'institution','canvas_course','link','teacher','Instructor','instructor','Canvas class')
         teacher=self.db.redeem(t);self.assertIsNone(self.db.redeem(t))
-        c=teacher['course'];self.db.set_tools(c,['report']);self.db.bind_link(c,'link','report')
+        c=teacher['course'];self.assertEqual(c,self.c);self.db.set_tools(c,['report']);self.db.bind_link(c,'link','report')
         t=self.db.provision_lti(key,'institution','canvas_course','link','123','Learner','student','Canvas class')
         student=self.db.redeem(t);self.assertEqual(student['course'],c)
         self.assertEqual(self.db.link_tool(c,'link'),'report')

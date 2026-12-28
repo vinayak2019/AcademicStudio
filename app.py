@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 import streamlit as st
 from academic_core import TOOLS, LEARNER_TOOLS, setting, demo_mode
 from academic_session import store, principal, clear_module, signout, home, course_label
+from faculty_ui import faculty_admin, archived_courses, course_management, canvas_panel, template_library
 
 st.set_page_config(page_title="Academic Studio",page_icon="✦",layout="wide",initial_sidebar_state="collapsed")
 st.markdown("""<style>
@@ -12,9 +13,9 @@ st.markdown("""<style>
 h1,h2,h3{letter-spacing:-.035em}
 </style>""",unsafe_allow_html=True)
 base=str(setting("PUBLIC_BASE_URL","http://localhost:8501" if demo_mode() else ""))
-admin=str(setting("INSTRUCTOR_PASSWORD","demo-instructor-only" if demo_mode() else ""))
+admin=str(setting("ADMIN_PASSWORD","demo-admin-only" if demo_mode() else ""))
 if not demo_mode() and (len(admin)<16 or urlsplit(base).scheme!="https" or not urlsplit(base).netloc):
-    st.error("Configure DATABASE_URL, HTTPS PUBLIC_BASE_URL and a strong INSTRUCTOR_PASSWORD.");st.stop()
+    st.error("Configure DATABASE_URL, HTTPS PUBLIC_BASE_URL and a strong ADMIN_PASSWORD.");st.stop()
 try:db=store()
 except Exception:
     st.error("Academic Studio could not connect to its database. Check configuration.");st.stop()
@@ -46,7 +47,9 @@ def login_student(a):
         if en and db.course(en["course"]):st.session_state.ac_course=en["course"]
     st.rerun()
 p=principal()
-if p and p.get("mode")=="canvas" and int(p.get("expires",0))<time.time():signout()
+if p and p.get("mode")=="canvas" and not db.canvas_session(p):signout()
+if p and p.get("mode")=="faculty" and (not db.faculty_session(p) or int(p.get("expires",0))<time.time()):signout()
+if p and p.get("mode")=="admin" and int(p.get("expires",0))<time.time():signout()
 if p and p["role"]=="student" and not db.account_session(p.get("aid"),p.get("auth_version")):signout()
 if not p:
     st.title("Academic Studio")
@@ -61,7 +64,7 @@ if not p:
                 email=st.text_input("Email");pw=st.text_input("Password",type="password",max_chars=128)
                 if st.form_submit_button("Open workspace",type="primary",use_container_width=True):
                     a=db.authenticate(email,pw)
-                    if a and not a["email"].endswith("@identity.invalid"):login_student(a)
+                    if a and not a["email"].endswith("@identity.invalid") and not db.faculty(a["id"]):login_student(a)
                     else:st.error("Email/password not recognized or sign-in temporarily locked.")
         with t2:
             with st.form("ac_register"):
@@ -85,14 +88,36 @@ if not p:
                         db.reset_password(email,code,pw);st.success("Password changed. Sign in again.")
                     except ValueError as ex:st.error(str(ex))
     with b:
-        st.subheader("Instructor access")
-        with st.form("ac_admin_login"):
-            pw=st.text_input("Instructor password",type="password")
-            if st.form_submit_button("Sign in",use_container_width=True):
-                if hmac.compare_digest(pw.encode(),admin.encode()):
-                    st.session_state.clear();st.session_state.ac_principal={"role":"instructor","mode":"standalone","name":"Instructor"};st.rerun()
-                else:time.sleep(.8);st.error("Incorrect password.")
-        st.info("Using Canvas? Launch Academic Studio from your course. No separate account is required.")
+        st.subheader("Faculty and administrator")
+        ft,fr,ad=st.tabs(["Instructor sign in","Register faculty","Administrator"])
+        with ft:
+            with st.form("ac_faculty_login"):
+                email=st.text_input("Instructor email",max_chars=254);pw=st.text_input("Instructor account password",type="password",max_chars=128)
+                if st.form_submit_button("Open instructor workspace",type="primary",use_container_width=True):
+                    account=db.authenticate(email,pw);f=db.faculty(account["id"]) if account else None
+                    if f and f["status"]=="active":
+                        st.session_state.clear();st.session_state.ac_principal={"role":"instructor","mode":"faculty","aid":account["id"],"auth_version":account["auth_version"],"name":account["name"],"expires":int(time.time())+8*3600};st.rerun()
+                    elif f and f["status"]=="pending":st.warning("Your faculty account is awaiting administrator approval.")
+                    else:st.error("Instructor sign-in failed or the account is disabled.")
+        with fr:
+            with st.form("ac_faculty_register"):
+                name=st.text_input("Faculty name",max_chars=120);email=st.text_input("Faculty email",max_chars=254)
+                code=st.text_input("Faculty access code",type="password",max_chars=256)
+                pw=st.text_input("Faculty password",type="password",max_chars=128);conf=st.text_input("Confirm faculty password",type="password",max_chars=128)
+                if st.form_submit_button("Request instructor account",type="primary"):
+                    try:
+                        if pw!=conf:raise ValueError("Passwords do not match.")
+                        db.register_faculty(name,email,pw,code)
+                        st.success("Registration received. Ask the administrator to approve your account.")
+                    except ValueError as ex:st.error(str(ex))
+        with ad:
+            with st.form("ac_admin_login"):
+                pw=st.text_input("Administrator password",type="password",max_chars=256)
+                if st.form_submit_button("Administrator sign in",use_container_width=True):
+                    if hmac.compare_digest(pw.encode(),admin.encode()):
+                        st.session_state.clear();st.session_state.ac_principal={"role":"instructor","mode":"admin","name":"Administrator","expires":int(time.time())+8*3600};st.rerun()
+                    else:time.sleep(.8);st.error("Incorrect password.")
+        st.info("Using Canvas? Launch Academic Studio from your configured Canvas course. No separate student login is required.")
     st.divider()
     for col,(name,desc) in zip(st.columns(3),[("Report Studio","Structured writing and verified lab reports"),("Presentation Studio","Slides, posters and scientific figures"),("BubbleSheet Studio","Scan grading and question-level insights")]):
         with col:
@@ -102,13 +127,12 @@ if not p:
 teacher=p["role"]=="instructor"
 canvas=p["mode"]=="canvas"
 if canvas:
-    allowed=[p["course"]]
+    allowed=[p["course"]] if db.canvas_session(p) else []
+    if not teacher:allowed=[r["course"] for r in db.account_students(p["aid"]) if r["active"] and r["course"] in allowed]
 elif teacher:
-    allowed=[c["id"] for c in db.courses()]
+    allowed=[c["id"] for c in db.visible_courses(p)]
 else:
-    allowed=[r["course"] for r in db.account_students(p["aid"]) if r["active"] and db.course(r["course"]) and db.course(r["course"])["mode"]=="standalone"]
-if not teacher and canvas:
-    allowed=[r["course"] for r in db.account_students(p["aid"]) if r["active"] and r["course"]==p["course"]]
+    allowed=[r["course"] for r in db.account_students(p["aid"]) if r["active"] and db.course(r["course"]) and db.course(r["course"])["mode"]=="standalone" and not db.course(r["course"])["archived"]]
 if st.session_state.get("ac_course") not in allowed:
     st.session_state.ac_course=allowed[0] if allowed else None
     st.session_state.pop("ac_module",None);clear_module()
@@ -129,15 +153,17 @@ if which:
         module(which)
 
 title,out=st.columns([6,1])
-with title:st.title("Academic Studio");st.caption(("Canvas · " if canvas else "Standalone · ")+("Instructor workspace" if teacher else p["name"]))
+with title:st.title("Academic Studio");st.caption(("Canvas · " if canvas else "Administrator · " if p["mode"]=="admin" else "Instructor · " if teacher else "Student · ")+p["name"])
 with out:
     if st.button("Sign out",key="ac_signout",use_container_width=True):signout()
 if teacher and not canvas:
+    faculty_admin(db,p)
+    archived_courses(db,p)
     with st.expander("Create a course",expanded=not allowed):
         name=st.text_input("Course / section",key="ac_course_name",placeholder="CHEM 121 · Fall 2027")
         if st.button("Create course",type="primary",key="ac_create_course"):
             try:
-                cid,code=db.create_course(name);st.session_state.ac_course=cid
+                cid,code=db.create_course(name,p.get("aid") if p["mode"]=="faculty" else None);st.session_state.ac_course=cid
                 st.session_state.ac_issued={"course":cid,"code":code};st.session_state.pop("ac_pick_course",None);st.rerun()
             except ValueError as ex:st.error(str(ex))
 if not teacher and not canvas:
@@ -157,6 +183,10 @@ if not canvas:
         clear_module();st.session_state.ac_course=selected;st.session_state.pop("ac_module",None);st.rerun()
 else:st.subheader(course["label"])
 if teacher:
+    if not canvas:
+        course_management(db,p,cid)
+        canvas_panel(db,p,cid)
+        template_library(db,p,cid)
     with st.expander("Configure available tools",expanded=not enabled):
         with st.form("ac_tools_"+cid):
             choices=[]
@@ -187,21 +217,22 @@ if teacher:
                 st.session_state.ac_issued={"course":cid,"code":db.rotate_invite(cid)};st.rerun()
             roster=db.course_students(cid)
             if roster:
-                st.dataframe([{"Student":r["name"],"Email":r["email"],"Enrollment":"Active" if r["active"] else "Disabled"} for r in roster],hide_index=True)
-                chosen=st.selectbox("Manage student",[r["id"] for r in roster],format_func=lambda s:next(r["name"]+" · "+r["email"] for r in roster if r["id"]==s))
+                st.dataframe([{"Student":r["name"],"Email":("Canvas sign-in" if r["email"].endswith("@identity.invalid") else r["email"]),"Enrollment":"Active" if r["active"] else "Disabled"} for r in roster],hide_index=True)
+                chosen=st.selectbox("Manage student",[r["id"] for r in roster],format_func=lambda s:next(r["name"]+" · "+("Canvas" if r["email"].endswith("@identity.invalid") else r["email"]) for r in roster if r["id"]==s))
                 row=next(r for r in roster if r["id"]==chosen)
                 a,b=st.columns(2)
                 if a.button("Disable enrollment" if row["active"] else "Enable enrollment"):
                     db.set_student_active(chosen,not row["active"]);st.rerun()
-                if b.button("Issue password reset code"):
-                    st.session_state.ac_reset={"course":cid,"token":db.issue_password_reset(row["account_id"]),"email":row["email"]};st.rerun()
-                if st.session_state.get("ac_reset",{}).get("course")==cid:
-                    st.caption("Privately give the one-time code to "+st.session_state.ac_reset["email"]);st.code(st.session_state.ac_reset["token"],language=None)
-                    if st.button("Hide reset code"):st.session_state.pop("ac_reset",None);st.rerun()
+                b.caption("Account recovery is handled by the platform administrator.")
     else:
         with st.expander("Canvas learners who have launched"):
             roster=db.course_students(cid);st.caption("This is the launched-user roster, not a complete Canvas roster sync.")
-            if roster:st.dataframe([{"Student":r["name"],"Access":"Active" if r["active"] else "Disabled"} for r in roster],hide_index=True)
+            if roster:
+                st.dataframe([{"Student":r["name"],"Access":"Active" if r["active"] else "Disabled"} for r in roster],hide_index=True)
+                selected=st.selectbox("Manage course enrollment",[r["id"] for r in roster],format_func=lambda sid:next(r["name"] for r in roster if r["id"]==sid),key="ac_canvas_enroll_"+cid)
+                row=next(r for r in roster if r["id"]==selected)
+                if st.button("Disable enrollment" if row["active"] else "Enable enrollment",key="ac_canvas_enroll_toggle_"+cid):
+                    db.set_student_active(selected,not row["active"]);st.rerun()
 descriptions={"report":"Create structured assignments, monitor writing activity and review QR-certified lab reports.","presentation":"Create posters and slide decks with editable scientific figures and verify submissions.","bubble":"Scan answer sheets, manage rosters, grade responses and explore question difficulty."}
 st.subheader("Course tools")
 if not available:st.info("No authoring tools enabled yet." if not teacher else "Enable the studios you want to use in this course.")

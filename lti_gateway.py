@@ -5,19 +5,17 @@ from functools import lru_cache
 from html import escape
 from fastapi import FastAPI,Request
 from fastapi.responses import RedirectResponse,PlainTextResponse,Response
-from academic_core import get_store
+from academic_core import get_store, setting, lti_cipher
 app=FastAPI(title="Academic Studio LTI gateway",docs_url=None,redoc_url=None,openapi_url=None)
 def config():
-    key=os.environ.get("LTI_CONSUMER_KEY","")
-    secret=os.environ.get("LTI_SHARED_SECRET","")
-    launch=os.environ.get("LTI_LAUNCH_URL","")
-    front=os.environ.get("PUBLIC_BASE_URL","").rstrip("/")
-    # Fixed configured URLs are used, not Host or user-controlled forwarded headers.
+    launch=str(setting("LTI_LAUNCH_URL",""))
+    front=str(setting("PUBLIC_BASE_URL","")).rstrip("/")
     for address in (launch,front):
         u=urlsplit(address)
         if u.scheme!="https" or not u.netloc or u.query or u.fragment or u.username:raise ValueError("Configure HTTPS LTI_LAUNCH_URL and PUBLIC_BASE_URL.")
-    if urlsplit(launch).path!="/lti/launch" or not key or len(secret)<32:raise ValueError("Configure LTI consumer key, strong shared secret and /lti/launch URL.")
-    return key,secret,launch,front
+    if urlsplit(launch).path!="/lti/launch":raise ValueError("Configure the /lti/launch URL.")
+    lti_cipher()
+    return launch,front
 @lru_cache(maxsize=1)
 def db():return get_store()
 def enc(s):return quote(str(s),safe="~-._")
@@ -48,28 +46,34 @@ def validate_launch(params,key,secret,url,when=None):
     return role
 @app.get("/health")
 def health():return {"status":"ok"}
-@app.get("/lti/config.xml")
-def xml():
-    try:key,secret,launch,front=config()
-    except ValueError:return PlainTextResponse("LTI gateway is not configured.",503)
-    # Public install metadata contains NO secret or consumer key.
-    return Response(content=f'''<?xml version="1.0" encoding="UTF-8"?>
+def configuration_xml(launch):
+    return f'''<?xml version="1.0" encoding="UTF-8"?>
 <cartridge_basiclti_link xmlns="http://www.imsglobal.org/xsd/imslticc_v1p0" xmlns:blti="http://www.imsglobal.org/xsd/imsbasiclti_v1p0" xmlns:lticm="http://www.imsglobal.org/xsd/imslticm_v1p0">
-<blti:title>Academic Studio</blti:title><blti:description>Course workspace for reports, presentations and assessment analytics.</blti:description>
+<blti:title>Academic Studio</blti:title><blti:description>Course workspace for reports, presentations and assessments.</blti:description>
 <blti:launch_url>{escape(launch)}</blti:launch_url><blti:secure_launch_url>{escape(launch)}</blti:secure_launch_url>
 <blti:extensions platform="canvas.instructure.com"><lticm:property name="privacy_level">name_only</lticm:property><lticm:property name="domain">{escape(urlsplit(launch).hostname or "")}</lticm:property>
-<lticm:options name="course_navigation"><lticm:property name="enabled">true</lticm:property><lticm:property name="text">Academic Studio</lticm:property><lticm:property name="url">{escape(launch)}</lticm:property><lticm:property name="windowTarget">_blank</lticm:property></lticm:options>
-</blti:extensions></cartridge_basiclti_link>''',media_type="application/xml",headers={"Cache-Control":"no-store"})
+<lticm:options name="course_navigation"><lticm:property name="enabled">true</lticm:property><lticm:property name="default">enabled</lticm:property><lticm:property name="text">Academic Studio</lticm:property><lticm:property name="url">{escape(launch)}</lticm:property><lticm:property name="windowTarget">_blank</lticm:property></lticm:options>
+</blti:extensions></cartridge_basiclti_link>'''
+@app.get("/lti/config.xml")
+def xml():
+    try:launch,front=config()
+    except ValueError:return PlainTextResponse("LTI gateway is not configured.",503)
+    return Response(content=configuration_xml(launch),media_type="application/xml",headers={"Cache-Control":"no-store"})
 @app.post("/lti/launch")
 async def launch(request:Request):
     try:
-        key,secret,url,front=config()
+        url,front=config()
         if request.url.query or not request.headers.get("content-type","").lower().startswith("application/x-www-form-urlencoded"):raise ValueError("Invalid launch format.")
-        data=await request.body()
-        if len(data)>65536:raise ValueError("Invalid launch size.")
+        data=bytearray()
+        async for chunk in request.stream():
+            data.extend(chunk)
+            if len(data)>65536:raise ValueError("Invalid launch size.")
         pairs=parse_qsl(data.decode("utf-8"),keep_blank_values=True,strict_parsing=True,max_num_fields=200)
         params=dict(pairs)
         if len(params)!=len(pairs):raise ValueError("Duplicate launch fields.")
+        key=params.get("oauth_consumer_key","")
+        secret=db().canvas_secret(key)
+        if not secret:raise ValueError("Unknown or disabled course credentials.")
         role=validate_launch(params,key,secret,url)
         guid=params["tool_consumer_instance_guid"]
         expected=os.environ.get("LTI_CANVAS_GUID","").strip()

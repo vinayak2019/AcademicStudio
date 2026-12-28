@@ -165,14 +165,14 @@ def main():
 
     def instructor():
         header("Presentation Studio",course_label()+" · Review projects and integrity policies")
-        p=[r for r in db.projects() if r["course"]==course_id()]; students=db.course_students(course_id())
+        p=db.projects(course=course_id()); students=db.course_students(course_id())
         a,b,c,d=st.columns(4)
         a.metric("Students",len({s["account_id"] for s in students}));b.metric("Projects",len(p));c.metric("Drafts",sum(x["status"]=="draft" for x in p));d.metric("Certified",sum(x["status"]=="submitted" for x in p))
         tabs=st.tabs(["Projects","Assignment rules","Review queue"])
         with tabs[1]:
             st.subheader("Integrity policies")
             st.caption("Rules apply to all drafts linked to the assignment. Changing a rule invalidates previous approvals; certified records are unchanged.")
-            assignments=[a for a in db.assignments() if a["course"]==course_id()]
+            assignments=[a for a in db.assignments(course_id()) if a["course"]==course_id()]
             sel=st.selectbox("Assignment",["__new__"]+[r["id"] for r in assignments],format_func=lambda k:"Create a new assignment" if k=="__new__" else next(a["title"] for a in assignments if a["id"]==k),index=1 if assignments else 0)
             selected=next((r for r in assignments if r["id"]==sel),None)
             with st.form("policy_"+sel):
@@ -189,7 +189,7 @@ def main():
             st.caption("Copy/cut/paste remains disabled in the editor. If OCR is enabled but unavailable, review is required even when the flag-approval option is off.")
         with tabs[2]:
             st.subheader("Flagged submission review")
-            requests=[r for r in db.review_queue() if r["course"]==course_id()]
+            requests=db.review_queue(course_id())
             st.metric("Pending requests",sum(r["status"]=="pending" for r in requests))
             if not requests:st.info("Requests appear when a student submits flagged content for review.")
             else:

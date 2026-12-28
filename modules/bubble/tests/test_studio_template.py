@@ -83,7 +83,7 @@ def test_create_builtin_assessment_and_review_version(monkeypatch,tmp_path):
     db=BubbleDB(core,cid)
     upsert_roster(db,cid,[{'student_id':'001','name':'Example Student','email':''},{'student_id':'002','name':'Second Student','email':''}],cid)
     at=AppTest.from_file(str(ROOT.parent.parent/'app.py'),default_timeout=30)
-    at.session_state['ac_principal']={'role':'instructor','mode':'standalone','name':'Instructor'}
+    at.session_state['ac_principal']={'role':'instructor','mode':'admin','name':'Administrator','expires':9999999999}
     at.session_state['ac_course']=cid
     at.session_state['ac_module']='bubble'
     at.run();assert not at.exception
