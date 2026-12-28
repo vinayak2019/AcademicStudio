@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Presentation Studio</title>
+<link rel="stylesheet" href="./editor.css">
+</head>
+<body>
+<div class="studio" id="studio">
+  <header class="commandbar">
+    <div class="brand"><span class="brandmark" aria-hidden="true">✦</span><strong>Studio</strong></div>
+    <button class="quiet" id="projectsBtn" title="Save and return to projects">← Projects</button><span class="project-name" id="projectName"></span><div class="divider"></div>
+    <button class="icon-button" id="undo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+    <button class="icon-button" id="redo" title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
+    <button class="quiet" id="save" title="Save (Ctrl+S)">Save</button>
+    <span class="save-status" id="status" role="status">Opening project…</span>
+    <div class="spacer"></div>
+    <button class="quiet fullscreen-toggle" id="fullscreenBtn" title="Full-screen editing" aria-label="Enter full-screen editing" aria-pressed="false"><span class="fullscreen-icon" aria-hidden="true">⛶</span> <span id="fullscreenLabel">Full screen</span></button>
+    <button class="quiet" id="presentBtn">▷ <span>Present</span></button>
+    <button class="primary" id="review">Review &amp; submit</button><button class="quiet" id="signoutBtn" title="Save and return to Academic Studio">Academic Studio</button>
+  </header>
+  <nav class="tabs" aria-label="Editing tools" role="tablist">
+    <button class="tab active" data-tab="home" role="tab" aria-selected="true">Home</button>
+    <button class="tab" data-tab="insert" role="tab" aria-selected="false">Insert</button>
+    <button class="tab" data-tab="design" role="tab" aria-selected="false">Design</button>
+    <button class="tab" data-tab="arrange" role="tab" aria-selected="false">Arrange</button>
+    <button class="tab" data-tab="figure" id="figureTab" role="tab" aria-selected="false">Figure</button>
+    <div class="spacer"></div><span class="selection-label" id="selectionLabel">No selection</span>
+  </nav>
+  <section class="ribbon" id="ribbon" aria-label="Ribbon">
+    <div class="ribbon-panel active" data-panel="home">
+      <div class="group"><div class="groupbody horizontal"><button class="tile" id="addPage"><span class="tile-icon">▣</span><span>New slide</span></button><button class="tile" id="addText"><span class="tile-icon serif">T</span><span>Text box</span></button><button class="tile" id="homeShape"><span class="tile-icon">▢</span><span>Shape</span></button></div><span class="group-caption">Create</span></div>
+      <div class="group" id="fontGroup">
+        <div class="groupbody">
+          <div class="controlrow">
+            <label class="sr-only" for="fontFamily">Font</label>
+            <select class="font-family" id="fontFamily" title="Font family" data-text><option value="Arial">Sans (Arial)</option><option value="Times New Roman">Serif (Times)</option><option value="Courier New">Mono (Courier)</option></select>
+            <label class="sr-only" for="fontSize">Font size</label><input class="number-size" type="number" id="fontSize" min="8" max="160" step="1" value="28" data-text title="Font size">
+            <button class="compact" id="fontGrow" title="Increase font size" data-text>A+</button><button class="compact" id="fontShrink" title="Decrease font size" data-text>A−</button>
+          </div>
+          <div class="controlrow">
+            <button class="compact bold-btn" id="bold" title="Bold (Ctrl+B)" aria-label="Bold" data-text aria-pressed="false">B</button>
+            <button class="compact italic-btn" id="italic" title="Italic (Ctrl+I)" aria-label="Italic" data-text aria-pressed="false">I</button>
+            <button class="compact underline-btn" id="underline" title="Underline (Ctrl+U)" aria-label="Underline" data-text aria-pressed="false">U</button>
+            <span class="small-divider"></span>
+            <label class="color-control" title="Text color"><span class="color-symbol">A</span><input type="color" id="textColor" aria-label="Text color" value="#222640" data-text></label>
+          </div>
+        </div><span class="group-caption">Font</span>
+      </div>
+      <div class="group">
+        <div class="groupbody">
+          <div class="controlrow">
+            <button class="compact align-btn" id="alignLeft" title="Align left" aria-label="Align left" data-text aria-pressed="false"><i class="lines left"></i></button>
+            <button class="compact align-btn" id="alignCenter" title="Align center" aria-label="Align center" data-text aria-pressed="false"><i class="lines center"></i></button>
+            <button class="compact align-btn" id="alignRight" title="Align right" aria-label="Align right" data-text aria-pressed="false"><i class="lines right"></i></button>
+            <span class="small-divider"></span><button class="compact" id="bullets" title="Toggle bullet list" aria-label="Bullets" data-text>• ☰</button>
+          </div>
+          <div class="controlrow"><label class="small-label" for="verticalAlign">Vertical</label><select id="verticalAlign" data-text title="Vertical text alignment"><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select><button class="compact" id="growBox" data-text title="Automatically expand text boxes as you type" aria-pressed="false">Auto-grow</button></div>
+        </div><span class="group-caption">Paragraph</span>
+      </div>
+      <div class="group">
+        <div class="groupbody">
+          <div class="controlrow"><label class="small-label" for="fillColor">Fill</label><input type="color" id="fillColor" data-fill title="Object fill color" aria-label="Object fill color" value="#ffffff"><button id="noFill" class="compact" data-fill title="Toggle transparent fill" aria-pressed="false">No fill</button></div>
+          <div class="controlrow"><label class="small-label" for="outlineColor">Outline</label><input type="color" id="outlineColor" data-outline title="Outline or line color" aria-label="Outline or line color" value="#6650a4"><select id="outlineWidth" data-outline title="Outline width" aria-label="Outline width"><option value="0">None</option><option value="1">1 px</option><option value="2">2 px</option><option value="3">3 px</option><option value="4">4 px</option><option value="6">6 px</option><option value="8">8 px</option><option value="12">12 px</option></select></div>
+        </div><span class="group-caption">Appearance</span>
+      </div>
+      <div class="group">
+        <div class="groupbody"><button class="compact" id="homeDuplicate" data-object>Duplicate</button><button class="compact danger" id="homeDelete" data-object>Delete</button></div><span class="group-caption">Object</span>
+      </div>
+    </div>
+    <div class="ribbon-panel" data-panel="insert" hidden>
+      <div class="group"><div class="groupbody horizontal"><button class="tile" id="insertText"><span class="tile-icon serif">T</span>Text box</button><button class="tile" id="addRect"><span class="tile-icon">▢</span>Rectangle</button><button class="tile" id="addEllipse"><span class="tile-icon">◯</span>Ellipse</button><button class="tile" id="addLine"><span class="tile-icon">━</span>Line</button></div><span class="group-caption">Drawing</span></div>
+      <div class="group"><div class="groupbody horizontal"><button class="tile" id="addImage"><span class="tile-icon">▧</span>Image</button><button class="tile" id="addData"><span class="tile-icon">▥</span>Data / molecule</button></div><span class="group-caption">Scientific figures</span></div>
+    </div>
+    <div class="ribbon-panel" data-panel="design" hidden>
+      <div class="group"><div class="groupbody horizontal"><label class="background-label" for="pageColor">Page background</label><input type="color" id="pageColor" aria-label="Page background" value="#ffffff"><button class="compact" id="resetBg">White</button></div><span class="group-caption">Page color</span></div>
+      <div class="group"><div class="groupbody"><strong id="format" class="format-label"></strong><span id="dimensions" class="small-label"></span></div><span class="group-caption">Document size</span></div>
+    </div>
+    <div class="ribbon-panel" data-panel="arrange" hidden>
+      <div class="group"><div class="groupbody"><div class="controlrow"><label class="geometry-label">X <input type="number" id="propX" data-object step="1"></label><label class="geometry-label">Y <input type="number" id="propY" data-object step="1"></label></div><div class="controlrow"><label class="geometry-label">W <input type="number" id="propW" data-object min="8" step="1"></label><label class="geometry-label">H <input type="number" id="propH" data-object min="8" step="1"></label></div></div><span class="group-caption">Position and size</span></div>
+      <div class="group"><div class="groupbody"><div class="controlrow"><button class="compact" id="bringFront" data-object>Bring to front</button><button class="compact" id="forward" data-object>Forward</button></div><div class="controlrow"><button class="compact" id="sendBack" data-object>Send to back</button><button class="compact" id="backward" data-object>Backward</button></div></div><span class="group-caption">Layers</span></div>
+      <div class="group"><div class="groupbody"><div class="controlrow"><button class="compact" id="centerX" data-object>Center horizontally</button><button class="compact" id="centerY" data-object>Center vertically</button></div><div class="controlrow"><button class="compact" id="duplicateObject" data-object>Duplicate</button><button class="compact danger" id="deleteObject" data-object>Delete</button></div></div><span class="group-caption">Arrange</span></div>
+    </div>
+    <div class="ribbon-panel" data-panel="figure" hidden>
+      <div class="group figure-group"><div class="groupbody">
+        <div class="controlrow"><label class="small-label fixed-label" for="figureCaption">Caption</label><input type="text" id="figureCaption" data-figure maxlength="220" placeholder="Type figure caption"></div>
+        <div class="controlrow"><label class="small-label fixed-label" for="figureSource">Source</label><input type="text" id="figureSource" data-figure maxlength="240" placeholder="Type experiment, citation or data source"></div>
+      </div><span class="group-caption">Figure caption and source</span></div>
+      <div class="group"><div class="groupbody"><label class="small-label" for="sourceKind">Image provenance</label><select id="sourceKind" data-image><option value="">Choose source type</option><option>Original experimental photo</option><option>Own data / instrument export</option><option>Published figure / external source</option><option>AI-assisted figure (declared)</option><option>Other</option></select><button id="editData" data-data class="compact">Edit data / structure</button></div><span class="group-caption">Provenance</span></div>
+    </div>
+  </section>
+  <input id="file" type="file" accept="image/png,image/jpeg" hidden>
+  <div class="main">
+    <aside class="left" aria-label="Slide navigator">
+      <div class="left-head"><span id="pagesLabel">Slides</span><button id="addPageSide" class="icon-button" title="New slide" aria-label="New slide">＋</button></div>
+      <div class="pages" id="pageList"></div>
+      <div class="page-actions"><button id="dupePage" title="Duplicate slide" aria-label="Duplicate slide">Duplicate</button><button id="upPage" title="Move slide earlier" aria-label="Move slide earlier">↑</button><button id="downPage" title="Move slide later" aria-label="Move slide later">↓</button><button id="removePage" title="Delete slide" aria-label="Delete slide">Delete</button></div>
+    </aside>
+    <main class="workspace" aria-label="Editing workspace">
+      <div class="workhead"><span id="pageTitle">Slide 1</span><span id="canvasDimensions"></span></div>
+      <div class="stagewrap" id="stagewrap"><div class="scaled" id="stageScaled"><div class="canvas" id="stage" aria-label="Slide canvas"></div></div></div>
+      <div class="toast" id="toast" role="status"></div>
+    </main>
+  </div>
+  <footer class="statusbar"><span id="pageStatus">Slide 1 of 1</span><span class="hint">Click inside to type · drag the selection border to move</span><div class="spacer"></div><button id="zoomOut" class="compact" title="Zoom out" aria-label="Zoom out">−</button><input id="zoomRange" type="range" min="20" max="200" step="5" value="100" aria-label="Zoom"><button id="zoomIn" class="compact" title="Zoom in" aria-label="Zoom in">+</button><span id="zoomText">100%</span><button id="fitZoom" class="compact" title="Fit page to workspace">Fit</button></footer>
+  <div class="present" id="presentOverlay" aria-hidden="true"><div class="scaled" id="presentScaled"><div class="canvas" id="presentCanvas"></div></div><div class="presentation-controls"><button id="prevPresent">Previous</button><span id="presentNum">1 / 1</span><button id="nextPresent">Next</button><button id="closePresent">Exit</button></div></div>
+</div>
+<script src="./editor.js"></script>
+</body>
+</html>
