@@ -1,7 +1,7 @@
 streamlit>=1.69,<2
 SQLAlchemy>=2.0,<3
 psycopg[binary]>=3.2,<4
-bleach>=6.0,<7
+bleach[css]>=6.0,<7
 beautifulsoup4>=4.12,<5
 reportlab>=4.2,<5
 Pillow>=10,<13
@@ -18,3 +18,5 @@ altair>=5,<7
 fastapi>=0.115,<1
 uvicorn>=0.30,<1
 cryptography>=43,<51
+citeproc-py>=0.13.2,<0.14
+citeproc-py-styles>=0.2.0,<0.3

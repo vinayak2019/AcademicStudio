@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 from sqlalchemy import (create_engine, MetaData, Table, Column, String, Text,
                         Integer, Float, LargeBinary, select, insert, update, UniqueConstraint)
 from sqlalchemy.exc import IntegrityError
+from bleach.css_sanitizer import CSSSanitizer
+from modules.report import references as ref
 import bleach
 from bs4 import BeautifulSoup
 from modules.report.media import MAX_REPORT_HTML, validate_sections
@@ -24,9 +26,12 @@ reports=Table("reports",METADATA,
 owners=Table("ast_report_owners",METADATA,
     Column("report_id",String(32),primary_key=True),Column("student_id",String(120),nullable=False),
     Column("assignment",String(32),nullable=False),UniqueConstraint("student_id","assignment"))
+citations=Table("ast_report_citations",METADATA,
+    Column("report_id",String(32),primary_key=True),Column("state",Text,nullable=False),
+    Column("bibliography",Text,nullable=False))
 EVENTS={"editor_open","tab_hidden","tab_visible","focus_lost","focus_returned",
-        "paste_blocked","copy_blocked","cut_blocked","drop_blocked","figure_added","table_added","media_removed"}
-TAGS=["p","div","br","b","strong","i","em","u","s","strike","sub","sup","ul","ol","li","h2","h3","blockquote","figure","figcaption","img","table","thead","tbody","tr","th","td"]
+        "paste_blocked","copy_blocked","cut_blocked","drop_blocked","figure_added","table_added","media_removed","reference_added","citation_added","citation_deleted","citation_style_changed"}
+TAGS=["p","div","span","font","br","b","strong","i","em","u","s","strike","sub","sup","ul","ol","li","h2","h3","blockquote","figure","figcaption","img","table","thead","tbody","tr","th","td"]
 def timestamp(t=None):
     return datetime.fromtimestamp(t if t is not None else time.time(),timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 def hashcode(v): return hashlib.sha256(v.strip().encode()).hexdigest()
@@ -36,9 +41,28 @@ def engine(url):
     e=create_engine(url,pool_pre_ping=True)
     METADATA.create_all(e)
     return e
+def _allow_attr(tag,name,value):
+    if tag=="img":return name in ("src","alt")
+    if tag=="span":return name in ("data-cite","data-instance")
+    if tag=="font":
+        return (name=="size" and value in ("1","2","3","4","5","6","7")) or (name=="face" and value in ("Georgia","Arial","serif","sans-serif"))
+    if tag in ("p","div","h2","h3","blockquote","li") and name=="style":
+        return bool(re.fullmatch(r"\s*text-align\s*:\s*(left|center|right|justify)\s*;?\s*",value,re.I))
+    return False
 def clean(x):
-    # Only validated, embedded image data is allowed; no event handlers, CSS or remote images.
-    return bleach.clean(str(x),tags=TAGS,attributes={"img":["src","alt"]},protocols=["data"],strip=True)
+    # Retain bounded formatting and inert citation anchors. No executable attributes or external content.
+    return bleach.clean(str(x),tags=TAGS,attributes=_allow_attr,css_sanitizer=CSSSanitizer(allowed_css_properties=["text-align"]),protocols=["data"],strip=True)
+def reference_state(e,rid):
+    row=get(e,citations,citations.c.report_id==rid)
+    if not row:return ref.empty_state(),[]
+    return json.loads(row["state"]),json.loads(row["bibliography"])
+def list_report_summaries(e,code):
+    cols=[reports.c[k] for k in ("id","student","start","updated","submitted","events","sessions")]
+    with e.connect() as c:return [dict(x) for x in c.execute(select(*cols).where(reports.c.assignment==code).order_by(reports.c.start.desc())).mappings()]
+def owned_report_summaries(e,sid,course):
+    q=select(reports.c.id,reports.c.assignment,reports.c.submitted).join(owners,reports.c.id==owners.c.report_id).join(assignments,assignments.c.code==reports.c.assignment).where((owners.c.student_id==sid)&(assignments.c.course==course))
+    with e.connect() as c:return {x["assignment"]:dict(x) for x in c.execute(q).mappings()}
+
 def plain(x): return BeautifulSoup(x,"html.parser").get_text(" ",strip=True)
 def get(e,t,condition):
     with e.connect() as c:
@@ -90,7 +114,15 @@ def save(e,rid,payload,pdf_factory):
         r=dict(r); ses=str(payload.get("session",""))[:80]
         if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",ses): return {"error":"Invalid editor session."}
         seq=int(payload.get("seq",0)); sessions=json.loads(r["sessions"])
-        if seq<=sessions.get(ses,{}).get("seq",0): return {"ack":seq,"revision":r["revision"]}
+        if seq<=sessions.get(ses,{}).get("seq",0):
+            prior=c.execute(select(citations).where(citations.c.report_id==rid)).mappings().first()
+            preview={}
+            for field in json.loads(r["content"]):
+                for span in BeautifulSoup(field,"html.parser").select("span[data-cite][data-instance]"):
+                    preview[span["data-instance"]]=span.decode_contents()
+            return {"ack":seq,"revision":r["revision"],"submitted":bool(r["submitted"]),
+                    "citation_preview":preview,"bibliography":json.loads(prior["bibliography"]) if prior else [],
+                    "citation_style":json.loads(prior["state"])["style"] if prior else ref.DEFAULT_STYLE}
         if r["submitted"]: return {"error":"This report is already submitted."}
         if payload.get("revision")!=r["revision"]: return {"error":"Draft changed in another window. Your current text is unsaved. Return to your saved draft after closing the other window."}
         a=c.execute(select(assignments).where(assignments.c.code==r["assignment"])).mappings().first()
@@ -102,7 +134,12 @@ def save(e,rid,payload,pdf_factory):
             fields=[clean(x) for x in fields]
             soups=[BeautifulSoup(x,"html.parser") for x in fields]
             validate_sections(soups)
-        except ValueError as exc:
+            prior=c.execute(select(citations).where(citations.c.report_id==rid)).mappings().first()
+            raw_refs=payload.get("references",json.loads(prior["state"]) if prior else ref.empty_state())
+            ref_state=ref.normalize_state(raw_refs)
+            fields,citation_preview,bibliography=ref.render(fields,ref_state)
+            soups=[BeautifulSoup(x,"html.parser") for x in fields]
+        except (ValueError,TypeError) as exc:
             return {"ack":seq,"revision":r["revision"],"error":str(exc),"saved":False}
         now=time.time(); elapsed=max(0,now-r["start"]); existing=sessions.get(ses,{})
         def number(v):
@@ -128,11 +165,17 @@ def save(e,rid,payload,pdf_factory):
                 except ValueError as exc: error=str(exc)
             if not error:
                 vals["submitted"]=now
-                pdf=pdf_factory(dict(r,**vals),dict(a))
+                pdf=pdf_factory(dict(r,**vals,bibliography=bibliography),dict(a))
                 vals["pdf"]=pdf; vals["digest"]=hashlib.sha256(pdf).hexdigest()
         result=c.execute(update(reports).where((reports.c.id==rid)&(reports.c.revision==r["revision"])&(reports.c.submitted==None)).values(**vals))
         if result.rowcount!=1: return {"error":"Concurrent edit detected. Reload your saved report."}
-        return {"ack":seq,"revision":vals["revision"],"submitted":bool(vals.get("submitted")),"error":error}
+        citation_values={"state":json.dumps(ref_state,ensure_ascii=False),"bibliography":json.dumps(bibliography,ensure_ascii=False)}
+        if prior:
+            c.execute(update(citations).where(citations.c.report_id==rid).values(**citation_values))
+        else:
+            c.execute(insert(citations).values(report_id=rid,**citation_values))
+        return {"ack":seq,"revision":vals["revision"],"submitted":bool(vals.get("submitted")),"error":error,
+                "citation_preview":citation_preview,"bibliography":bibliography,"citation_style":ref_state["style"]}
 
 def owned_report(e,sid,assignment_code):
     with e.connect() as c:

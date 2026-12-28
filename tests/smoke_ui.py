@@ -20,8 +20,12 @@ button('Save enabled tools').click().run();status('Tools')
 for name in ['Report Studio','Presentation Studio','BubbleSheet Studio']:
     button('Open '+name).click().run();status(name)
     if name=='Report Studio':
+        next(r for r in at.radio if r.label=='Report workspace').set_value('Create assignment').run()
         field('Report title').set_value('Test report')
         button('Create assignment').click().run();status('Report assignment')
+        assert any('created successfully' in msg.value for msg in at.success)
+        assert at.session_state['report_view']=='Create assignment'
+        button('View assignments').click().run();status('Report assignments list')
     button('← Academic Studio').click().run()
 button('Sign out').click().run();status('Signout')
 field('Full name').set_value('Test Learner')

@@ -1,17 +1,18 @@
 def main():
-    import os, json, hmac, csv, io, re, hashlib
+    import json, hmac, csv, io, hashlib, uuid
     from academic_session import store,principal,course_id,course_label,home
     from academic_core import setting,demo_mode,local_path
     from pathlib import Path
     import streamlit as st
     import streamlit.components.v1 as components
     from modules.report import storage as db
+    from modules.report import references as ref
     from modules.report.pdf_export import make_pdf
     from bs4 import BeautifulSoup
     from modules.report.media import image_bytes
 
     st.markdown("""<style>
-    .block-container{max-width:1040px;padding-top:2rem;padding-bottom:3rem}
+    .block-container{max-width:1500px;padding-top:2rem;padding-bottom:3rem}
     [data-testid="stHeader"]{background:transparent}
     h1,h2,h3{letter-spacing:-.025em}
     div[data-testid="stMetric"]{background:white;border:1px solid #dce2ee;border-radius:12px;padding:14px}
@@ -26,7 +27,7 @@ def main():
     editor=components.declare_component("report_editor",path=str(Path(__file__).parent/"editor"))
     def pdf_factory(r,a):return make_pdf(r,{**a,"course":course_label(a["course"])},base)
     def logout():
-        for key in ["rid","ack","last_payload"]:st.session_state.pop(key,None)
+        for key in ["rid","ack","last_payload","report_zotero_import"]:st.session_state.pop(key,None)
         st.rerun()
     def download(r,label="Download original PDF"):
         st.download_button(label,r["pdf"],file_name=r["id"]+".pdf",mime="application/pdf",key="pdf_"+r["id"])
@@ -68,12 +69,34 @@ def main():
             if st.button("Return to home"):logout()
             st.stop()
         a=db.assignment(e,r["assignment"])
-        st.title(a["title"]);st.caption(f'{course_label()}  /  {r["student"]}  /  {r["id"]}')
-        if a["instructions"]:st.info(a["instructions"])
-        st.caption("Clipboard actions in the editor are blocked and logged. Tab visibility changes, editor focus changes, and approximate writing-session times are recorded. No other sites or screen content are collected. Activity is not proof of misconduct.")
         if not a["is_open"]:st.warning("This assignment is closed; you can save a draft, but final submission is disabled.")
+        st.caption("Clipboard actions in the editor are blocked and logged. Tab visibility, focus and approximate writing-session times are recorded. No other sites or screen content are collected.")
+        with st.expander("Connect Zotero online library (optional)"):
+            st.write("Import metadata from your personal Zotero library. Alternatively, export selected items from Zotero as CSL JSON and import the file in the editor's References tab.")
+            st.markdown("Find your numeric user ID and create a read-only personal API key at [Zotero API settings](https://www.zotero.org/settings/keys). The key is used only for this request and is not saved in the database.")
+            with st.form("zotero_connect",clear_on_submit=True):
+                user_id=st.text_input("Zotero user ID",max_chars=20)
+                api_key=st.text_input("Read-only Zotero API key",type="password",max_chars=128)
+                query=st.text_input("Search your library (optional)",max_chars=200)
+                fetch=st.form_submit_button("Import from Zotero")
+            if fetch:
+                with st.spinner("Retrieving reference metadata…"):
+                    try:
+                        items,total=ref.fetch_zotero(user_id,api_key,query=query)
+                        if items:
+                            st.session_state.report_zotero_import={"report_id":r["id"],"id":uuid.uuid4().hex,"items":items}
+                            st.success(f"{len(items)} references retrieved. Open References in the editor to use them.")
+                            if total>len(items):st.info("More results are available. Search for specific titles or authors to import additional items.")
+                        else:st.info("No matching references found. Try a different search.")
+                    except ValueError as exc:st.error(str(exc))
+                    except Exception:st.error("Could not connect to Zotero. Try importing a CSL JSON file instead.")
+        refs,bibliography=db.reference_state(e,r["id"])
+        batch=st.session_state.get("report_zotero_import",{})
+        if batch.get("report_id")!=r["id"]:batch={}
         ack=st.session_state.get("ack",{})
-        payload=editor(sections=json.loads(a["sections"]),content=json.loads(r["content"]),revision=r["revision"],started=r["start"],ack=ack,key="editor-"+r["id"],default=None)
+        payload=editor(sections=json.loads(a["sections"]),content=json.loads(r["content"]),revision=r["revision"],started=r["start"],
+                       title=a["title"],course=course_label(),student=r["student"],instructions=a["instructions"],
+                       references=refs,bibliography=bibliography,styles=ref.STYLES,import_batch=batch,ack=ack,key="editor-"+r["id"],default=None)
         if isinstance(payload,dict):
             key=(payload.get("session"),payload.get("seq"))
             if st.session_state.get("last_payload")!=key:
@@ -84,7 +107,7 @@ def main():
                     st.session_state.ack={"error":"Database or PDF save failed. Keep this tab open and contact your instructor."}
                     st.session_state.last_payload=key
                 st.rerun()
-        st.caption("Use + Figure for PNG/JPEG files and + Table for editable data. Type captions directly in their boxes. Before leaving, click Save draft and wait for confirmation.")
+        st.caption("Use Insert for figures and editable tables, References for citations, and View for fullscreen. Save your draft before leaving.")
         if st.button("Leave report (save first)",key="leave"):logout()
         st.stop()
 
@@ -94,8 +117,9 @@ def main():
         st.caption(course_label()+" · "+student["name"])
         assignments=db.all_assignments(e,course_id())
         if not assignments:st.info("Your instructor has not created a report assignment yet.")
+        drafts=db.owned_report_summaries(e,sid,course_id())
         for a in assignments:
-            old=db.owned_report(e,sid,a["code"])
+            old=drafts.get(a["code"])
             with st.container(border=True):
                 st.subheader(a["title"])
                 st.caption("Submitted" if old and old["submitted"] else "Draft" if old else "Open" if a["is_open"] else "Closed")
@@ -110,25 +134,63 @@ def main():
 
     st.subheader("Instructor workspace")
     st.caption(course_label())
-    tabs=st.tabs(["Assignments","Create assignment"])
-    with tabs[1]:
-        with st.form("create"):
-            title=st.text_input("Report title",max_chars=180,placeholder="Calorimetry lab report")
-            course=course_id();st.caption(course_label())
-            instructions=st.text_area("General instructions",max_chars=10000)
-            scaffold=st.text_area("Scaffold — one section per line, Title | guiding prompt",height=235,
-               value="Purpose | Explain the goal of this experiment in your own words.\nMethods | Describe what you did and identify the variables.\nResults | Present observations and calculations. Include units.\nDiscussion | Interpret the results and explain sources of uncertainty.\nConclusion | Summarize the main finding and whether it supports your prediction.",max_chars=25000)
-            if st.form_submit_button("Create assignment",type="primary"):
-                sections=[]
-                for line in scaffold.splitlines():
-                    if line.strip():
-                        parts=line.split("|",1);sections.append({"title":parts[0].strip()[:160],"prompt":parts[1].strip()[:2500] if len(parts)>1 else ""})
-                if not title.strip() or not course.strip() or not (1<=len(sections)<=30) or not all(s["title"] for s in sections):
-                    st.error("Enter a title, course and 1–30 valid sections.")
-                else:
-                    code=db.create_assignment(e,title.strip(),course.strip(),instructions,sections);st.session_state.new_code=code;st.rerun()
-    with tabs[0]:
-        if st.session_state.get("new_code"):st.success("Assignment created. Students can open it from their course workspace.")
+    view=st.radio("Report workspace",["Assignments","Create assignment"],horizontal=True,key="report_view",label_visibility="collapsed")
+    if view=="Create assignment":
+        defaults=[
+            ("Purpose","Explain the goal of this experiment in your own words."),
+            ("Methods","Describe what you did and identify the variables."),
+            ("Results","Present observations and calculations. Include units."),
+            ("Discussion","Interpret the results and explain sources of uncertainty."),
+            ("Conclusion","Summarize the main finding and whether it supports your prediction.")]
+        if "report_section_ids" not in st.session_state:
+            st.session_state.report_section_ids=[uuid.uuid4().hex for _ in defaults]
+            st.session_state.report_section_drafts={sid:{"title":t,"prompt":p} for sid,(t,p) in zip(st.session_state.report_section_ids,defaults)}
+        section_ids=st.session_state.report_section_ids
+        drafts=st.session_state.report_section_drafts
+        with st.form("create_report_assignment"):
+            st.subheader("New report assignment")
+            title=st.text_input("Report title",max_chars=180,placeholder="Calorimetry lab report",key="report_create_title")
+            instructions=st.text_area("General instructions",max_chars=10000,key="report_create_instructions")
+            st.markdown("**Report sections**")
+            st.caption("Build a structured document. Students will type under these headings; a References section is included automatically.")
+            action=None
+            for i,sid in enumerate(section_ids):
+                with st.container(border=True):
+                    c1,c2,c3,c4=st.columns([5,1,1,1])
+                    text_title=c1.text_input(f"Section {i+1} title",value=drafts[sid]["title"],key="report_section_title_"+sid,max_chars=160)
+                    if c2.form_submit_button("↑",key="up_"+sid,disabled=i==0,help="Move section up"):action=("up",sid)
+                    if c3.form_submit_button("↓",key="down_"+sid,disabled=i==len(section_ids)-1,help="Move section down"):action=("down",sid)
+                    if c4.form_submit_button("Remove",key="remove_"+sid,disabled=len(section_ids)==1):action=("remove",sid)
+                    prompt=st.text_area(f"Section {i+1} guiding prompt",value=drafts[sid]["prompt"],max_chars=2500,height=80,key="report_section_prompt_"+sid)
+                    drafts[sid]={"title":text_title,"prompt":prompt}
+            if st.form_submit_button("Add section",disabled=len(section_ids)>=30):action=("add",None)
+            create=st.form_submit_button("Create assignment",type="primary")
+        if action:
+            op,sid=action
+            if op=="add":
+                sid=uuid.uuid4().hex;section_ids.append(sid);drafts[sid]={"title":"","prompt":""}
+            elif op=="remove":
+                section_ids.remove(sid);drafts.pop(sid,None)
+            else:
+                i=section_ids.index(sid);j=i+(-1 if op=="up" else 1)
+                if 0<=j<len(section_ids):section_ids[i],section_ids[j]=section_ids[j],section_ids[i]
+            st.rerun()
+        if create:
+            st.session_state.pop("report_created",None)
+            sections=[{"title":drafts[sid]["title"].strip(),"prompt":drafts[sid]["prompt"].strip()} for sid in section_ids]
+            if not title.strip() or not 1<=len(sections)<=30 or not all(s["title"] for s in sections):
+                st.error("Enter a report title and a title for every section.")
+            else:
+                try:
+                    with st.spinner("Creating assignment…"):
+                        code=db.create_assignment(e,title.strip(),course_id(),instructions,sections)
+                    st.session_state.report_created={"title":title.strip(),"code":code,"course":course_id()}
+                except Exception:st.error("Assignment could not be created. Please try again.")
+        created=st.session_state.get("report_created",{})
+        if created.get("course")==course_id():
+            st.success(f'Assignment "{created["title"]}" created successfully. Students can open it from their course workspace.')
+            st.button("View assignments",on_click=lambda:st.session_state.update(report_view="Assignments"))
+    else:
         assignments=db.all_assignments(e,course_id())
         if not assignments:st.info("Create an assignment first.")
         else:
@@ -136,7 +198,7 @@ def main():
             st.caption("Open for submissions" if chosen["is_open"] else "Closed to submissions")
             if st.button("Close assignment" if chosen["is_open"] else "Reopen assignment"):
                 db.toggle(e,chosen["code"],not chosen["is_open"]);st.rerun()
-            rows=db.list_reports(e,chosen["code"])
+            rows=db.list_report_summaries(e,chosen["code"])
             cols=st.columns(3);cols[0].metric("Reports started",len(rows));cols[1].metric("Submitted",sum(bool(r["submitted"]) for r in rows));cols[2].metric("Drafts",sum(not r["submitted"] for r in rows))
             summary=[]
             for r in rows:
@@ -147,7 +209,8 @@ def main():
                 # Protect spreadsheet users from formula injection in student names.
                 for row in summary:w.writerow({k:("'"+v if isinstance(v,str) and v.startswith(("=","+","-","@","\t","\r")) else v) for k,v in row.items()})
                 st.download_button("Export activity summary CSV",f.getvalue(),"report_activity.csv","text/csv")
-                selected=st.selectbox("Inspect report",rows,format_func=lambda x:x["student"]+" · "+x["id"])
+                selected_summary=st.selectbox("Inspect report",rows,format_func=lambda x:x["student"]+" · "+x["id"])
+                selected=db.report(e,selected_summary["id"])
                 if selected["submitted"]:
                     download(selected);st.caption("Submitted "+db.timestamp(selected["submitted"]))
                 else:st.caption("Draft, last saved "+db.timestamp(selected["updated"]))
@@ -171,6 +234,11 @@ def main():
                                 except ValueError:st.warning("This figure is unavailable.")
                             fig.replace_with(f"[{label}]")
                         st.text(soup.get_text(" ",strip=True) or "(Blank)")
+                    refs,bibliography=db.reference_state(e,selected["id"])
+                    st.subheader("References")
+                    st.caption(ref.STYLES.get(refs.get("style"),"Citation style"))
+                    if not bibliography:st.caption("No references included.")
+                    for entry in bibliography:st.text(BeautifulSoup(entry,"html.parser").get_text(" ",strip=True))
                 log=json.loads(selected["events"])
                 with st.expander("Activity event log"):
                     st.caption("Browser events are approximate and may have benign causes. Client timestamps are not independently verified.")
